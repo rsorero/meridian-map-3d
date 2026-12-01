@@ -192,6 +192,14 @@ ul.rxl .rxlink,.rxlink{color:var(--text);text-decoration:none;border-bottom:1px 
 #helpcard kbd{background:#232833;border-radius:4px;padding:0 4px;font-size:11px}
 #helpcard .row-actions{margin:8px 0 0}
 #installapp[hidden]{display:none}
+#insidepop{z-index:11;position:absolute;bottom:64px;left:0;display:none;flex-direction:column;gap:3px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px;backdrop-filter:blur(8px);min-width:150px}
+#insidepop.on{display:flex}
+#insidepop .tbtn{text-align:left;padding:7px 10px}
+.poptitle2{font:600 10.5px var(--sans);letter-spacing:1px;text-transform:uppercase;color:var(--muted);padding:2px 4px 4px}
+.toggles.inner-tg{display:none}
+#t-inside .caret{font-size:9px;opacity:.7}
+.lbl.org{border-style:dashed;background:rgba(10,12,16,.6);color:#f1f3f7;font-weight:500;margin:-8px 0 0 6px}
+.ocaution{border-left:3px solid #ff8a5c;background:rgba(255,138,92,.08);padding:6px 10px;border-radius:0 6px 6px 0}
 .lbl.rl{border-color:#f7f1e6;background:rgba(10,12,16,.82);color:#f7f1e6;font-weight:500;margin:-8px 0 0 9px}
 .lbl.rl.end{background:#f7f1e6;color:#111}
 .lbl.rl.mark,.lbl.rl.hi{background:#e8b04f;border-color:#e8b04f;color:#111;font-weight:700}
@@ -272,7 +280,8 @@ svg.fingers{width:100%;max-width:300px;display:block;margin:4px auto 6px}
   .poptitle{display:block;font:600 10.5px var(--sans);letter-spacing:1.1px;text-transform:uppercase;color:var(--muted);margin-top:2px}
   .pop .seg{display:grid;grid-template-columns:repeat(3,1fr)} .pop .seg.views{grid-template-columns:repeat(4,1fr)}
   .pop .seg button{padding:10px 4px;font-size:13px}
-  .toggles{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}
+  .toggles,.toggles.inner-tg{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}
+  .dsk,#insidepop{display:none!important}
   .toggles .tbtn{padding:10px 4px;font-size:12.5px;background:#151920;border:1px solid var(--line)}
   .toggles .tbtn.on{border-color:#4a505c;background:#262c37}
   #t-size{width:100%;height:28px}
@@ -369,9 +378,11 @@ svg.fingers{width:100%;max-width:300px;display:block;margin:4px auto 6px}
       <li class="m-only">Channels tab: open a channel to see its pathway animate in the direction of qi flow</li>
       <li><b>Protocols</b> tab: treatment protocols tagged <span class="tag tcm">TCM</span> or <span class="tag classical">Classical</span>; search a condition (e.g. <i>insomnia</i>) to find them</li>
       <li class="m-only">Groups, Vessels and Phases show how points connect across channels</li>
+      <li><b>Organs</b>, <b>Skeleton</b> and <b>Vessels</b> show what lies under the points; click an organ for its channel and key points</li>
       <li class="m-only"><b>Measure</b> tab and the <b>How to find it</b> box show cun rulers and landmarks on the body</li>
       <li class="m-only">Keys: <kbd>/</kbd> search · <kbd>←</kbd><kbd>→</kbd> previous/next point · <kbd>1</kbd>–<kbd>7</kbd> views · <kbd>Esc</kbd> clear</li></ul>
       <div class="row-actions"><button id="helpclose" class="ghost">Got it</button><button id="installapp" class="ghost accent" hidden>Install app</button></div></div>
+    <div id="insidepop"><div class="poptitle2">See inside the body</div><button class="tbtn" data-inner="organs">Organs</button><button class="tbtn" data-inner="skeleton">Skeleton</button><button class="tbtn" data-inner="vessels">Vessels</button></div>
     <div class="toolbar">
       <button class="tbtn mob" data-pop="pop-views"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg>Views</button>
       <div class="pop" id="pop-views"><div class="poptitle">Camera</div><div class="seg views"><button data-view="front">Front</button><button data-view="back">Back</button><button data-view="left">Side</button><button data-view="head">Head</button><button data-view="torso">Torso</button><button data-view="hand">Hand</button><button data-view="leg">Leg</button><button data-view="foot">Foot</button></div></div>
@@ -381,6 +392,9 @@ svg.fingers{width:100%;max-width:300px;display:block;margin:4px auto 6px}
       <div class="seg"><button data-mode="1">Skin</button><button data-mode="0">Stone</button><button data-mode="2">X-ray</button></div>
       <div class="sep"></div><div class="poptitle">Show</div>
       <div class="toggles"><button class="tbtn" id="t-lines">Pathways</button><button class="tbtn" id="t-labels">Labels</button><button class="tbtn" id="t-lm">Landmarks</button></div>
+      <div class="sep"></div><div class="poptitle">Inside</div>
+      <button class="tbtn dsk" id="t-inside" title="See inside the body: organs, skeleton and vessels">Inside <span class="caret">▴</span></button>
+      <div class="toggles inner-tg"><button class="tbtn" data-inner="organs" title="Show the internal organs">Organs</button><button class="tbtn" data-inner="skeleton" title="Show the spine, ribs, shoulder girdle and pelvis">Skeleton</button><button class="tbtn" data-inner="vessels" title="Show the main arteries and veins of the trunk and neck">Vessels</button></div>
       <div class="poptitle">Point size</div>
       <input id="t-size" type="range" min="0.6" max="2" step="0.1" title="Point size"></div>
     </div>
