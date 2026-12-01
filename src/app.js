@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { makeBody } from './bodyShader.js';
 import { createModel, v } from './body.js';
+import { buildAnatomy, PART_INFO } from './anatomy.js';
 import { DEPTH, ANGLES, cm } from './depth.js';
 import { guideFor, standardMeasures, LANDMARKS, fingers, landmarkPositions } from './guide.js';
 import { LU, LI, ST, SP } from './data1.js';
@@ -126,6 +127,7 @@ const state = {
   visible: new Set(store.get('visible', ALLM.map((m) => m.id))),
   focusMer: null, selected: null, hover: null, highlight: null, highlightLabel: '', mode: store.get('mode2', 1), sex: store.get('sex', 'male'), landmarks: store.get('landmarks', false),
   lines: store.get('lines', true), labels: store.get('labels', true), size: store.get('size', 1), vessel: null, flow: false, quiz: null, protocol: null,
+  inner: { organs: store.get('in.organs', false), skeleton: store.get('in.skeleton', false), vessels: store.get('in.vessels', false) }, organ: null,
 };
 
 function initScene() {
@@ -181,6 +183,7 @@ function setBodyMesh() {
   body = BODIES[M.sex] || (BODIES[M.sex] = makeBody(M));
   body.mat.blending = THREE.NoBlending;
   body.mat.uniforms.uMode.value = state.mode;
+  body.mat.uniforms.uGhost.value = innerOn() ? 1 : 0;
   bodyScene.add(body.mesh);
   needBody = true; needRender = true;
 }
@@ -231,6 +234,7 @@ function updatePoints() {
   pointsMesh.instanceMatrix.needsUpdate = true;
   if (pointsMesh.instanceColor) pointsMesh.instanceColor.needsUpdate = true;
   pointsMesh.computeBoundingSphere();
+  updateInner();
   needRender = true;
 }
 
@@ -496,7 +500,7 @@ function updateLabels() {
   const r = renderer.domElement.getBoundingClientRect();
   let n = 0;
   const placed = [];
-  const extra = [...needleLabels, ...rulerLabels.map((l) => ({ ...l })), ...lmShow.filter((l) => !rulerLabels.some((r) => r.text.startsWith(l.name.split(' ·')[0]))).map((l) => ({ p: l.p, text: l.name, cls: 'rl lm' }))];
+  const extra = [...needleLabels, ...rulerLabels.map((l) => ({ ...l })), ...lmShow.filter((l) => !rulerLabels.some((r) => r.text.startsWith(l.name.split(' ·')[0]))).map((l) => ({ p: l.p, text: l.name, cls: 'rl lm' })), ...innerLabels()];
   for (const l of extra) {
     const sc = toScreen(l.p);
     if (sc.z > 1 || sc.x < -40 || sc.y < -20 || sc.x > r.width + 40 || sc.y > r.height + 20) continue;
@@ -507,6 +511,7 @@ function updateLabels() {
     const e = getLabel(n++);
     e.textContent = l.text;
     e.className = 'lbl ' + l.cls;
+    if (l.c) e.style.setProperty('--c', l.c);
     e.style.transform = `translate(${sc.x.toFixed(1)}px, ${sc.y.toFixed(1)}px)`;
     e.style.display = '';
   }
@@ -1065,6 +1070,7 @@ function closeDetail() {
   $('#detail').style.height = '';
   document.body.classList.remove('detail-on');
   state.selected = null; state.focusMer = null;
+  if (state.organ) { state.organ = null; if (state.highlightLabel.endsWith(ORGAN_HL)) clearHighlight(true); }
   if (rulerSrc && rulerSrc.point) { clearRulers(); updateLandmarks(); }
   clearNeedle();
   if (!state.quiz) history.replaceState(null, '', location.pathname + location.search);
@@ -1079,6 +1085,7 @@ function bindChips(root) {
   $$('.chip.cat', root).forEach((c) => (c.onclick = () => { const k = c.dataset.k; clearHighlight(true); $$(`.cat[data-k=${k}]`).forEach((e) => e.classList.add('on')); setHighlight(new Set(CATEGORIES[k].pts), CATEGORIES[k].name); }));
   $$('.rxlink, .rxback', root).forEach((a) => (a.onclick = (e) => { e.preventDefault(); showProtocol(a.dataset.rx, +(a.dataset.si || 0)); }));
   $$('.chip.cond', root).forEach((c) => (c.onclick = () => searchFor(c.dataset.q)));
+  $$('.chip.org', root).forEach((c) => (c.onclick = () => selectOrgan(c.dataset.org)));
 }
 function organOf(code) {
   for (const k of ['mu', 'shu', 'lowerhe']) if (CATEGORIES[k].map[code]) return CATEGORIES[k].map[code];
@@ -1192,6 +1199,7 @@ function pointHTML(pt) {
     const items = [['Yuan', o.yuan], ['Luo', o.luo], ['Xi', o.xi], ['Front-Mu', o.mu], ['Back-Shu', o.shu], ['Lower He', o.he]].filter((x) => x[1] && x[1] !== pt.code);
     conns.push(`<li>Key points of the ${MER[org].name}: ${items.map(([n, c]) => `<span class="muted">${n}</span> ${chip(c)}`).join(' ')}</li>`);
   }
+  { const oc = organChips([organOf(pt.code), pt.mer]); if (oc) conns.push(`<li>Inside the body: ${oc}</li>`); }
   if (CROSSINGS[pt.code]) conns.push(`<li>Crossing point: meets the ${esc(CROSSINGS[pt.code])} ${CROSSINGS[pt.code].includes(',') ? 'channels/vessels' : 'channel/vessel'}.</li>`);
   if (pt.vessels) pt.vessels.forEach((id) => { const vs = VESSELS.find((x) => x.id === id); conns.push(`<li>Lies on the pathway of the <a href="#" class="vlink" data-v="${id}">${vs.name}</a>.</li>`); });
   const shuK = SHU_KEYS.find((k) => pt.cats.includes(k));
@@ -1223,6 +1231,7 @@ function selectPoint(pt, opts = {}) {
   if (!pt) return;
   if (state.flow) stopFlow();
   if (!opts.keepHighlight) clearHighlight(true);
+  state.organ = null;
   state.selected = pt;
   state.focusMer = null;
   if (!state.visible.has(pt.mer)) { state.visible.add(pt.mer); afterVis(); }
@@ -1257,7 +1266,8 @@ function meridianHTML(m) {
   return `<div class="dh"><div class="kicker">${m.limb !== 'Midline' ? `${m.limb} ${m.level} · ${m.yy}` : 'Extraordinary vessel with its own points'}</div>
     <h2><span class="code" style="color:${m.color}">${m.id}</span> ${esc(m.name)} <span class="zh">${m.zh}</span></h2><div class="sub">${esc(m.full)} · ${esc(m.py)}</div></div>
     <table class="kv">${m.el ? `<tr><td>Phase</td><td style="color:${EL_INFO[m.el].color}">${m.el} ${EL_INFO[m.el].zh}</td></tr>` : ''}
-    <tr><td>Paired with</td><td><span class="chip m" data-m="${m.partner}" style="--c:${MER[m.partner].color}">${m.partner} ${MER[m.partner].name}</span></td></tr>
+    ${m.partner ? `<tr><td>Paired with</td><td><span class="chip m" data-m="${m.partner}" style="--c:${MER[m.partner].color}">${m.partner} ${MER[m.partner].name}</span></td></tr>` : ''}
+    ${organChips([m.id]) ? `<tr><td>Inside</td><td>${organChips([m.id])}</td></tr>` : ''}
     ${m.time ? `<tr><td>Peak time</td><td>${fmtH(m.time[0])}–${fmtH(m.time[1])}</td></tr>` : ''}
     ${from ? `<tr><td>Qi flows</td><td><span class="chip m" data-m="${from}" style="--c:${MER[from].color}">${from}</span> → <b>${m.id}</b> → <span class="chip m" data-m="${to}" style="--c:${MER[to].color}">${to}</span></td></tr>` : ''}
     <tr><td>Points</td><td>${m.points.length}</td></tr></table>
@@ -1279,6 +1289,7 @@ const MER_VIEW = { LU: 'torso', LI: 'front', ST: 'front', SP: 'front', HT: 'fron
 function selectMeridian(id) {
   if (state.flow) stopFlow();
   clearHighlight(true);
+  state.organ = null;
   state.focusMer = id; state.selected = null;
   if (rulerSrc && rulerSrc.point) { clearRulers(); updateLandmarks(); }
   clearNeedle();
@@ -1402,6 +1413,14 @@ function initToolbar() {
   tg('#t-lm', 'landmarks', () => { updateLandmarks(); renderMeasure(); });
   $$('[data-sex]').forEach((b) => { b.classList.toggle('on', b.dataset.sex === state.sex); b.onclick = () => switchSex(b.dataset.sex); });
   tg('#t-labels', 'labels', () => { needRender = true; updateLabels(); });
+  $$('[data-inner]').forEach((b) => (b.onclick = () => setInnerLayer(b.dataset.inner, !state.inner[b.dataset.inner])));
+  syncInnerButtons();
+  const ip = $('#insidepop'), ib = $('#t-inside');
+  ib.onclick = (e) => {
+    e.stopPropagation();
+    if (ip.classList.toggle('on')) { const r = ib.getBoundingClientRect(), sr = $('#stage').getBoundingClientRect(); ip.style.left = Math.max(8, Math.min(sr.width - ip.offsetWidth - 8, r.left - sr.left + r.width / 2 - ip.offsetWidth / 2)) + 'px'; }
+  };
+  document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#insidepop, #t-inside')) ip.classList.toggle('on', false); });
   const sz = $('#t-size'); sz.value = state.size; sz.oninput = () => { state.size = +sz.value; store.set('size', state.size); updatePoints(); };
   $('#dclose').onclick = closeDetail;
   $$('.tab').forEach((t) => (t.onclick = () => { $$('.tab').forEach((x) => x.classList.toggle('on', x === t)); $$('.pane').forEach((p) => p.classList.toggle('on', p.id === 'pane-' + t.dataset.tab)); store.set('tab', t.dataset.tab); document.body.classList.add('side-open'); }));
@@ -1459,10 +1478,12 @@ function initToolbar() {
       const tip = $('#tip');
       const hideInfo = state.quiz && !state.quiz.answered;
       if (pt !== state.hover) { state.hover = pt; updatePoints(); }
-      cv.style.cursor = pt ? 'pointer' : 'grab';
-      if (pt && !hideInfo) {
+      const org = !pt && !hideInfo ? pickInner(e) : null;
+      cv.style.cursor = pt || org ? 'pointer' : 'grab';
+      if ((pt || org) && !hideInfo) {
         const r = cv.getBoundingClientRect();
-        tip.innerHTML = `<b style="color:${MER[pt.mer].color}">${pt.code}</b> ${esc(pt.py)} <span class="zh">${pt.zh}</span><small>${esc(pt.en)}</small>`;
+        tip.innerHTML = pt ? `<b style="color:${MER[pt.mer].color}">${pt.code}</b> ${esc(pt.py)} <span class="zh">${pt.zh}</span><small>${esc(pt.en)}</small>`
+          : `<b style="color:${org.color}">${esc(org.name)}</b> <span class="zh">${org.zh}</span><small>${esc(org.kind)}${org.mers.length ? ' · ' + org.mers.map((m) => MER[m].name).join(', ') : ''}</small>`;
         tip.style.transform = `translate(${e.clientX - r.left + 14}px, ${e.clientY - r.top + 14}px)`;
         tip.classList.add('on');
       } else tip.classList.remove('on');
@@ -1479,14 +1500,18 @@ function initToolbar() {
     const touch = e.pointerType !== 'mouse';
     if (moved > (touch ? 10 : 5) || dt > 600) return;
     const ins = pick(e);
+    const inQuiz = state.quiz && !state.quiz.answered;
+    const org = !ins && !inQuiz ? pickInner(e) : null;
     if (touch && !ins) {
       const now = performance.now();
       if (lastTap && now - lastTap.t < 330 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 40) { lastTap = null; zoomAt(e.clientX, e.clientY); return; }
       lastTap = { t: now, x: e.clientX, y: e.clientY };
+      if (org && org.id !== state.organ) selectOrgan(org.id, { frame: false });
       return;
     }
     if (state.quiz && state.quiz.mode === 'find' && !state.quiz.answered) { if (ins) answer(ins.pt); return; }
     if (ins) selectPoint(ins.pt, { keepHighlight: true });
+    else if (org) selectOrgan(org.id, { frame: false });
   });
   cv.addEventListener('dblclick', (e) => { if (!isTouch()) zoomAt(e.clientX, e.clientY); });
   window.addEventListener('keydown', (e) => {
@@ -1507,6 +1532,7 @@ function routeHash() {
   const id = decodeURIComponent(location.hash.slice(1));
   if (!id) return;
   if (id.startsWith('tab/')) { const t = $(`.tab[data-tab="${id.slice(4)}"]`); if (t) t.click(); history.replaceState(null, '', location.pathname + location.search); return; }
+  if (id.startsWith('organ/')) { const oid = id.slice(6); if (state.organ !== oid) selectOrgan(oid); return; }
   if (id.startsWith('rx/')) { const [, rid, si] = id.split('/'); if (!state.protocol || state.protocol.id !== rid || Math.max(0, state.protocol.si) !== (+si || 0)) showProtocol(rid, +si || 0); return; }
   if (BY[id]) { if (state.selected !== BY[id]) selectPoint(BY[id]); }
   else if (MER[id]) { if (state.focusMer !== id) selectMeridian(id); }
@@ -1727,6 +1753,179 @@ function showGuideFor(pt) {
   updateLandmarks();
 }
 
+// ------------------------------------------------------------------ inner anatomy (organs, skeleton, vessels)
+// Built the first time a layer is switched on, then kept per body. The skin turns
+// see-through over the trunk and head while any layer is on.
+const INNER = {};
+let inner = null;
+const ORGAN_HL = ' · related points';
+const innerOn = () => state.inner.organs || state.inner.skeleton || state.inner.vessels;
+function buildInner() {
+  if (INNER[M.sex]) return INNER[M.sex];
+  const { parts } = buildAnatomy(M);
+  const group = new THREE.Group(), layers = {}, byId = {};
+  for (const L of ['organs', 'skeleton', 'vessels']) { layers[L] = new THREE.Group(); group.add(layers[L]); }
+  for (const p of parts) {
+    const mat = new THREE.MeshStandardMaterial({
+      color: p.vertexColors ? 0xffffff : p.color, vertexColors: p.vertexColors, roughness: 0.6, metalness: 0,
+      emissive: new THREE.Color(p.color), emissiveIntensity: 0.12, side: p.shell ? THREE.DoubleSide : THREE.FrontSide,
+    });
+    const mesh = new THREE.Mesh(p.geo, mat);
+    mesh.userData.part = p;
+    p.mesh = mesh; p.mat = mat; p.op = -1;
+    byId[p.id] = p;
+    layers[p.layer].add(mesh);
+  }
+  return (INNER[M.sex] = { group, parts, byId, layers });
+}
+async function refreshInner(quiet) {
+  const any = innerOn();
+  if (any && !INNER[M.sex]) {
+    const busy = $('#busy'), msg = $('span', busy), old = msg.textContent;
+    if (!quiet) { msg.textContent = 'Building the organs…'; busy.classList.add('on'); await sleep(40); }
+    buildInner();
+    busy.classList.remove('on'); msg.textContent = old;
+  }
+  const want = any ? INNER[M.sex] : null;
+  if (inner && inner !== want) scene.remove(inner.group);
+  if (want && inner !== want) scene.add(want.group);
+  inner = want;
+  if (inner) for (const L in inner.layers) inner.layers[L].visible = state.inner[L];
+  body.mat.uniforms.uGhost.value = any ? 1 : 0;
+  updateInner();
+  needBody = true; needRender = true;
+  updateLabels();
+}
+function setInnerLayer(key, on) {
+  state.inner[key] = on;
+  store.set('in.' + key, on);
+  syncInnerButtons();
+  return refreshInner();
+}
+function syncInnerButtons() {
+  $$('[data-inner]').forEach((b) => b.classList.toggle('on', !!state.inner[b.dataset.inner]));
+  const n = ['organs', 'skeleton', 'vessels'].filter((k) => state.inner[k]).length;
+  $('#t-inside').classList.toggle('on', n > 0);
+}
+// parts to emphasise: the open organ, else the organs related to the selection
+function innerFocus() {
+  if (!inner) return null;
+  const ids = new Set();
+  const addMer = (m) => { if (m) for (const p of inner.parts) if (p.mers.includes(m)) ids.add(p.id); };
+  if (state.organ) ids.add(state.organ);
+  else if (state.selected) { addMer(organOf(state.selected.code)); addMer(state.selected.mer); }
+  else if (state.focusMer) addMer(state.focusMer);
+  else if (state.highlight) for (const c of state.highlight) addMer(organOf(c));
+  return ids.size ? ids : null;
+}
+function updateInner() {
+  if (!inner) return;
+  const f = innerFocus();
+  const shown = !!f && [...f].some((id) => inner.byId[id] && state.inner[inner.byId[id].layer]);
+  for (const p of inner.parts) {
+    const on = !!f && f.has(p.id);
+    p.mesh.visible = !p.onFocus || on;
+    const dim = shown && !on;
+    const op = p.shell ? (on ? 0.4 : dim ? 0.07 : 0.26) : dim ? 0.14 : 1;
+    if (op !== p.op) {
+      const was = p.op < 1;
+      p.op = op;
+      p.mat.opacity = op; p.mat.transparent = op < 1; p.mat.depthWrite = op >= 1;
+      p.mesh.renderOrder = op < 1 ? 6 : 5;
+      if (was !== op < 1) p.mat.needsUpdate = true;
+    }
+    p.mat.emissiveIntensity = on && shown ? 0.45 : 0.12;
+  }
+  needRender = true;
+}
+function pickInner(ev) {
+  if (!inner) return null;
+  const r = renderer.domElement.getBoundingClientRect();
+  raycaster.setFromCamera({ x: ((ev.clientX - r.left) / r.width) * 2 - 1, y: -((ev.clientY - r.top) / r.height) * 2 + 1 }, camera);
+  const meshes = inner.parts.filter((p) => state.inner[p.layer] && p.mesh.visible && p.op > 0.1).map((p) => p.mesh);
+  const hits = raycaster.intersectObjects(meshes, false);
+  if (!hits.length) return null;
+  let p = hits[0].object.userData.part;
+  // a see-through wrapper (pericardium, sanjiao) gives way to what it encloses
+  if (p.shell) { const inside = hits.find((h) => { const q = h.object.userData.part; return !q.shell && p.box.containsPoint(q.center); }); if (inside) p = inside.object.userData.part; }
+  return p;
+}
+function innerLabels() {
+  if (!inner || !state.labels || (state.quiz && !state.quiz.answered)) return [];
+  const f = innerFocus(), out = [];
+  for (const p of inner.parts) {
+    if (!state.inner[p.layer] || !p.mesh.visible) continue;
+    if (f ? !f.has(p.id) : p.layer !== 'organs' || p.onFocus) continue;
+    out.push({ p: p.anchor, text: p.name, cls: 'org', c: p.color, noOcc: true });
+  }
+  return out;
+}
+// chips that open the organ(s) for a list of channel ids
+function organChips(mers) {
+  const seen = new Set(), out = [];
+  for (const m of mers) {
+    if (!m) continue;
+    for (const id in PART_INFO) {
+      const p = PART_INFO[id];
+      if (seen.has(id) || !p.mers.includes(m) || (p.sex && p.sex !== state.sex)) continue;
+      seen.add(id);
+      out.push(`<span class="chip org" data-org="${id}" style="--c:${p.color}" title="Show the ${esc(p.name.toLowerCase())} inside the body">${esc(p.name)}</span>`);
+    }
+  }
+  return out.join(' ');
+}
+function organPoints(p) {
+  const pts = new Set();
+  for (const m of p.mers) if (FLOW.includes(m)) { const o = organSet(m); for (const k in o) if (o[k]) pts.add(o[k]); }
+  for (const c of p.pts || []) if (BY[c]) pts.add(c);
+  return pts;
+}
+function organHTML(p) {
+  const tables = p.mers.filter((m) => FLOW.includes(m)).map((m) => {
+    const o = organSet(m), row = (l, c) => (c ? `<tr><td>${l}</td><td>${chip(c)}</td></tr>` : '');
+    return `<h4>Key points of the ${esc(MER[m].name)}</h4><table class="kv">${row('Front-Mu', o.mu)}${row('Back-Shu', o.shu)}${row('Yuan-Source', o.yuan)}${row('Luo-Connecting', o.luo)}${row('Xi-Cleft', o.xi)}${row('Lower He-Sea', o.he)}</table>`;
+  }).join('');
+  const more = (p.pts || []).filter((c) => BY[c]);
+  const mers = p.mers.map((m) => `<span class="chip m" data-m="${m}" style="--c:${MER[m].color}">${m} ${esc(MER[m].name)}</span>`).join(' ');
+  return `<div class="dh"><div class="kicker">${esc(p.kind)} ${mers}</div>
+    <h2><span style="color:${p.color}">${esc(p.name)}</span> <span class="zh">${p.zh}</span></h2><div class="sub">${esc(p.py)}</div></div>
+    <div class="row-actions"><button class="accent" id="o-pts">Show related points</button><button id="o-frame">Zoom to it</button></div>
+    <h4>Where it is</h4><p>${esc(p.anat)}</p>
+    <h4>In Chinese medicine</h4><p>${esc(p.tcm)}</p>
+    ${p.caution ? `<p class="ocaution">${esc(p.caution)}</p>` : ''}
+    ${tables}
+    ${more.length ? `<h4>${tables ? 'Other related points' : 'Related points'}</h4><div class="chips">${more.map(chip).join('')}</div>` : ''}
+    <p class="disclaimer">The organs are simplified shapes placed to match this stylised model. Use them to see what lies under a point, not to judge needling depth.</p>`;
+}
+function frameOrgan(p) {
+  const b = p.box, ps = [];
+  for (const x of [b.min.x, b.max.x]) for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) ps.push(new THREE.Vector3(x, y, z));
+  const ns = p.view === 'back' ? new THREE.Vector3(0, 0, -1) : p.view === 'side' ? new THREE.Vector3(Math.sign(p.center.x || 1), 0, 0.6) : new THREE.Vector3(0, 0, 1);
+  framePositions(ps, ns);
+}
+async function selectOrgan(id, opts = {}) {
+  const info = PART_INFO[id];
+  if (!info || (info.sex && info.sex !== state.sex)) return;
+  if (!state.inner[info.layer]) await setInnerLayer(info.layer, true);
+  else await refreshInner();
+  const p = inner && inner.byId[id];
+  if (!p) return;
+  if (state.flow) stopFlow();
+  if (rulerSrc && rulerSrc.point) { clearRulers(); updateLandmarks(); }
+  clearNeedle();
+  state.selected = null; state.focusMer = null; state.organ = id;
+  $$('.mrow.on').forEach((e) => e.classList.remove('on'));
+  openDetail(organHTML(p));
+  const d = $('#detail');
+  bindChips(d);
+  const pts = organPoints(p);
+  $('#o-pts', d).onclick = () => { setHighlight(pts, p.name + ORGAN_HL); frameCodes([...pts]); };
+  $('#o-frame', d).onclick = () => frameOrgan(p);
+  if (pts.size) setHighlight(pts, p.name + ORGAN_HL); else { clearHighlight(true); updatePoints(); }
+  if (opts.frame !== false) frameOrgan(p);
+  if (!state.quiz) history.replaceState(null, '', '#organ/' + id);
+}
+
 // ------------------------------------------------------------------ male / female
 async function switchSex(sex) {
   if (M && sex === M.sex) return;
@@ -1745,6 +1944,9 @@ async function switchSex(sex) {
   FLOWSEGS = null;
   LM = null;
   setBodyMesh();
+  if (inner) { scene.remove(inner.group); inner = null; }
+  if (innerOn()) await refreshInner(true);
+  if (state.organ && !(inner && inner.byId[state.organ])) closeDetail();
   const src = rulerSrc;
   if (src && src.point) showGuideFor(src.point); else if (src) drawRulers(src);
   if (needleGroup && state.selected) showNeedle(state.selected);
@@ -1809,13 +2011,14 @@ async function boot() {
   await sleep(30);
   renderChannels(); renderProtocols(); renderCategories(); renderVessels(); renderPhases(); renderQuiz(); renderMeasure(); updateLandmarks();
   initSearch(); initToolbar();
+  if (innerOn()) await refreshInner(true);
   { const [t, p] = VIEWS.front(); controls.target.set(...t); camera.position.set(...p); controls.update(); }
   renderBody(); renderer.render(scene, camera);
   $('#loading').classList.add('done');
   loop();
   routeHash();
   initInstall();
-  window.__acu = { side: () => { sideViewNeedle(); return camAnim && camAnim.tp; }, ni: () => needleInfo, ng: () => !!needleGroup, pick: (x, y) => { const i = pick({ clientX: x, clientY: y, pointerType: 'touch' }); return i && i.pt.code; }, dbg: () => ({ rb: rulerBox && [rulerBox.min, rulerBox.max], lm: lmShow.map(l => l.p), cam: camera.position, tgt: controls.target }), M: () => M, PTS, BY, MER, state, view, selectPoint, selectMeridian, camera, controls, startFlow, stopFlow, startQuiz, setHighlight, showProtocol, RX, RX_BY_PT, CATEGORIES, renderer, needs: () => { needBody = true; needRender = true; } };
+  window.__acu = { org: (x, y) => { const p = pickInner({ clientX: x, clientY: y }); return p && p.id; }, side: () => { sideViewNeedle(); return camAnim && camAnim.tp; }, ni: () => needleInfo, ng: () => !!needleGroup, pick: (x, y) => { const i = pick({ clientX: x, clientY: y, pointerType: 'touch' }); return i && i.pt.code; }, dbg: () => ({ rb: rulerBox && [rulerBox.min, rulerBox.max], lm: lmShow.map(l => l.p), cam: camera.position, tgt: controls.target }), M: () => M, PTS, BY, MER, state, view, selectPoint, selectMeridian, camera, controls, startFlow, stopFlow, startQuiz, setHighlight, showProtocol, RX, RX_BY_PT, CATEGORIES, renderer, needs: () => { needBody = true; needRender = true; } };
 }
 // ------------------------------------------------------------------ installable web app
 function initInstall() {

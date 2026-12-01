@@ -439,5 +439,8 @@ export function createModel(sex) {
     return { p, n: grad(p) };
   };
   const arcPoints = (c0, c1, n = 40) => { const out = []; for (let i = 0; i <= n; i++) out.push(arcAt(c0 + ((c1 - c0) * i) / n)); return out; };
-  return { sex, P, SEG, SK, sdf, grad, project, entry, exit, place, arcPoints, glsl: makeGLSL(P) };
+  // distance to the trunk, neck and head only: cheaper, for fitting the inner anatomy
+  const TP = P.filter((o) => o.g === 'torso' || o.g === 'neck' || o.g === 'head');
+  const sdfTrunk = (p) => evalAll(TP, p);
+  return { sex, P, SEG, SK, sdf, sdfTrunk, grad, project, entry, exit, place, arcPoints, glsl: makeGLSL(P) };
 }

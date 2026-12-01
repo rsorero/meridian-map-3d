@@ -9,6 +9,7 @@ uniform mat4 uVP;
 uniform float uMode;   // 0 stone, 1 skin, 2 x-ray
 uniform float uQuality;
 uniform float uFocusY; // region highlight (unused when < -1)
+uniform float uGhost;  // 1: see-through trunk and head, to show the inner anatomy
 float smin(float a,float b,float k){ float h=max(k-abs(a-b),0.0)/k; return min(a,b)-h*h*k*0.25; }
 float sdRoundCone(vec3 p, vec3 a, vec3 b, float r1, float r2){
   vec3 ba=b-a; float l2=dot(ba,ba); float rr=r1-r2; float a2=l2-rr*rr; float il2=1.0/l2;
@@ -86,6 +87,11 @@ void main(){
     col=mix(vec3(0.25,0.45,0.7),vec3(0.65,0.85,1.0),fres);
     alpha=0.10+0.55*fres;
   }
+  if(uGhost>0.5 && uMode<1.5){
+    // see-through over the trunk and head only; the limbs stay solid
+    float trunk=(1.0-smoothstep(0.12,0.2,abs(p.x)-max(0.0,p.y-1.36)*0.5))*smoothstep(0.78,0.88,p.y);
+    alpha=mix(1.0,0.24+0.55*fres,trunk);
+  }
   col=pow(col,vec3(0.4545));
   vec4 clip=uVP*vec4(p,1.0);
   gl_FragDepth=(clip.z/clip.w)*0.5+0.5;
@@ -102,6 +108,7 @@ export function makeBody(model) {
       uMode: { value: 0 },
       uQuality: { value: 1 },
       uFocusY: { value: -2 },
+      uGhost: { value: 0 },
     },
     vertexShader: 'void main(){ gl_Position=vec4(position.xy,0.0,1.0); }',
     fragmentShader: frag(model),
